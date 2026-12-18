@@ -27,7 +27,6 @@ AVAILABLE_IMAGES = {
 EXEC_TIMEOUT = 60
 EXEC_OUTPUT_LIMIT = 32_000
 _BROWSER_UI_HOST = "127.0.0.1"
-_RFB_PORT = 5901
 
 # Session state is stored inside the container at this path
 _SESSION_BASE = "/tmp/.nihil_mcp"
@@ -203,14 +202,16 @@ def _browser_ui(container_name: str):
         raise RuntimeError(f"Browser UI on '{container_name}' is not reachable at {url}: {e}") from e
     if not env.get("NIHIL_BROWSER_UI_PASSWORD"):
         raise RuntimeError("Browser UI password is missing from the container configuration")
-    return env["NIHIL_BROWSER_UI_PASSWORD"]
+    # nihil derives the VNC port from the noVNC port (port - 1000) and stores it in the env.
+    vnc_port = int(env.get("NIHIL_BROWSER_UI_VNC_PORT", port - 1000))
+    return env["NIHIL_BROWSER_UI_PASSWORD"], vnc_port
 
 
 class _RFB:
     """Small RFB 3.8 client for authenticated screenshots and input events."""
 
-    def __init__(self, password: str):
-        self.sock = socket.create_connection((_BROWSER_UI_HOST, _RFB_PORT), timeout=5)
+    def __init__(self, password: str, port: int):
+        self.sock = socket.create_connection((_BROWSER_UI_HOST, port), timeout=5)
         self.sock.settimeout(10)
         self._read(12)
         self.sock.sendall(b"RFB 003.008\n")
@@ -554,8 +555,8 @@ def browser_ui_screenshot(name: str) -> dict:
     Args:
         name: Nihil container name
     """
-    password = _browser_ui(name)
-    rfb = _RFB(password)
+    password, vnc_port = _browser_ui(name)
+    rfb = _RFB(password, vnc_port)
     try:
         return {"container": name, "image": b64encode(rfb.screenshot()).decode("ascii"), "mime_type": "image/png", "width": rfb.width, "height": rfb.height}
     finally:
@@ -574,8 +575,8 @@ def browser_ui_click(name: str, x: int, y: int, button: str = "left") -> dict:
     """
     if button not in ("left", "middle", "right"):
         raise ValueError("button must be left, middle, or right")
-    password = _browser_ui(name)
-    rfb = _RFB(password)
+    password, vnc_port = _browser_ui(name)
+    rfb = _RFB(password, vnc_port)
     try:
         if not (0 <= x < rfb.width and 0 <= y < rfb.height):
             raise ValueError(f"Coordinates must be within the {rfb.width}x{rfb.height} desktop")
@@ -597,8 +598,8 @@ def browser_ui_type(name: str, text: str) -> dict:
     """
     if len(text) > 2000:
         raise ValueError("text must be at most 2000 characters")
-    password = _browser_ui(name)
-    rfb = _RFB(password)
+    password, vnc_port = _browser_ui(name)
+    rfb = _RFB(password, vnc_port)
     try:
         for char in text:
             keysym = ord(char)
